@@ -1,0 +1,83 @@
+# e-Paper Clock
+
+Raspberry Pi + Waveshare 2.13inch e-Paper HAT で動作する時計アプリケーションです。
+
+## 表示内容
+
+- **1行目**: 年月日（曜日） — `2026年03月02日(月)`
+- **2行目**: 24時間制の時刻 — `16:30`
+
+30秒ごとに部分更新で表示を更新します。
+
+## ハードウェア
+
+| 部品 | 型番 |
+|---|---|
+| ボード | Raspberry Pi (armv6l) |
+| ディスプレイ | Waveshare 2.13inch e-Paper HAT (Rev2.1 / V3ドライバ) |
+| 解像度 | 250 × 122 ピクセル |
+| 接続 | SPI (GPIO) |
+
+## セットアップ
+
+### 1. SPI を有効化
+
+```bash
+sudo raspi-config nonint do_spi 0
+```
+
+### 2. 依存パッケージをインストール
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3-pil python3-numpy python3-spidev fonts-noto-cjk
+sudo pip3 install --break-system-packages RPi.GPIO ntplib
+
+git clone https://github.com/waveshare/e-Paper.git /tmp/e-Paper
+cd /tmp/e-Paper/RaspberryPi_JetsonNano/python
+sudo pip3 install --break-system-packages .
+```
+
+### 3. 動作確認
+
+```bash
+sudo python3 epaper_clock.py
+```
+
+`Ctrl+C` で停止するとディスプレイがクリアされスリープに入ります。
+
+### 4. 自動起動（systemd）
+
+```bash
+sudo cp epaper-clock.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now epaper-clock
+```
+
+## サービス管理
+
+```bash
+sudo systemctl start epaper-clock    # 開始
+sudo systemctl stop epaper-clock     # 停止
+sudo systemctl restart epaper-clock  # 再起動
+sudo journalctl -u epaper-clock -f   # ログ確認
+```
+
+## NTP 時刻同期
+
+`ntp.nict.jp`（NICT 公開NTPサーバー）から適応的に時刻同期します。
+
+- 初回は起動直後に同期、以降 2 時間間隔で開始
+- 誤差 ≤ 1秒: 次回同期までの間隔を +2 時間（徐々に伸ばす）
+- 誤差 > 1秒: 時刻を補正し、間隔を −2 時間（最短 2 時間）
+
+## フォント
+
+| 用途 | フォント |
+|---|---|
+| 日付（漢字含む） | Noto Sans CJK JP Bold (24pt) |
+| 時刻 | DejaVu Sans Mono Bold (82pt) |
+
+## ライセンス
+
+MIT

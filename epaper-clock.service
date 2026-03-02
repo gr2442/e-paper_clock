@@ -1,0 +1,13 @@
+[Unit]
+Description=e-Paper Clock
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/nishi/epaper-clock/epaper_clock.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
