@@ -18,7 +18,10 @@ font_time = ImageFont.truetype(FONT_MONO_BOLD, 82)
 font_msg = ImageFont.truetype(FONT_NOTO_BOLD, 20, index=0)
 
 # Display inversion: True = white on black, False = black on white
-INVERT = True
+INVERT = False
+
+# LED control
+LED_PATH = "/sys/class/leds/ACT/brightness"
 
 NTP_SERVER = "133.243.238.164"
 NTP_INTERVAL_SEC = 2 * 3600
@@ -26,6 +29,19 @@ NTP_STEP = 2 * 3600
 NTP_MIN_INTERVAL = 2 * 3600
 NTP_TIMEOUT = 3
 NTP_INITIAL_RETRY = 3
+
+
+def led_off():
+    """Turn off ACT LED."""
+    try:
+        with open(LED_PATH, "w") as f:
+            f.write("0")
+        # Set trigger to none to prevent blinking
+        with open("/sys/class/leds/ACT/trigger", "w") as f:
+            f.write("none")
+        logging.info("LED turned off")
+    except Exception as e:
+        logging.warning(f"LED control failed: {e}")
 
 
 class NtpSync:
@@ -149,6 +165,13 @@ def draw_clock():
     return finalize(image)
 
 
+def sleep_until_next_minute():
+    """Sleep until just past the next minute boundary (xx:xx:01)."""
+    now = time.time()
+    seconds_to_next = 60 - (now % 60) + 0.1
+    time.sleep(seconds_to_next)
+
+
 def main():
     epd = epd2in13_V3.EPD()
     ntp = NtpSync()
@@ -160,14 +183,21 @@ def main():
 
         ntp.initial_sync(epd)
 
+        # Turn off LED after successful startup
+        led_off()
+
+        # Start clock display (full refresh first)
         base = draw_clock()
+        epd.display(epd.getbuffer(base))
         epd.displayPartBaseImage(epd.getbuffer(base))
 
         while True:
+            sleep_until_next_minute()
             ntp.maybe_sync()
             image = draw_clock()
-            epd.displayPartial(epd.getbuffer(image))
-            time.sleep(30)
+            buf = epd.getbuffer(image)
+            epd.displayPartial(buf)
+            epd.displayPartial(buf)
 
     except KeyboardInterrupt:
         logging.info("Interrupted")
