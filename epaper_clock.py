@@ -3,7 +3,7 @@ import time
 import logging
 import subprocess
 import ntplib
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from waveshare_epd import epd2in13_V3
 
 logging.basicConfig(level=logging.INFO)
@@ -15,17 +15,73 @@ FONT_MONO_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 
 font_date = ImageFont.truetype(FONT_NOTO_BOLD, 24, index=0)
 font_time = ImageFont.truetype(FONT_MONO_BOLD, 82)
+font_msg = ImageFont.truetype(FONT_NOTO_BOLD, 20, index=0)
 
-NTP_SERVER = "ntp.nict.jp"
+# Display inversion: True = white on black, False = black on white
+INVERT = True
+
+NTP_SERVER = "133.243.238.164"
 NTP_INTERVAL_SEC = 2 * 3600
 NTP_STEP = 2 * 3600
 NTP_MIN_INTERVAL = 2 * 3600
+NTP_TIMEOUT = 3
+NTP_INITIAL_RETRY = 3
 
 
 class NtpSync:
     def __init__(self):
         self.interval = NTP_INTERVAL_SEC
         self.last_sync = 0
+        self.synced = False
+
+    def _wait_for_network(self, epd):
+        attempt = 0
+        while True:
+            attempt += 1
+            show_status(epd, "起動中...",
+                        f"ネットワーク待機中 ({attempt})")
+            subprocess.run(
+                ["wpa_cli", "-i", "wlan0", "reassociate"],
+                capture_output=True,
+            )
+            subprocess.run(
+                ["iw", "dev", "wlan0", "set", "power_save", "off"],
+                capture_output=True,
+            )
+            ret = subprocess.run(
+                ["ping", "-c", "1", "-W", "2", "192.168.11.1"],
+                capture_output=True,
+            )
+            if ret.returncode == 0:
+                logging.info(f"Network up after {attempt} attempts")
+                return
+            logging.warning(f"Gateway unreachable, attempt {attempt}")
+            time.sleep(2)
+
+    def initial_sync(self, epd):
+        self._wait_for_network(epd)
+        attempt = 0
+        while True:
+            attempt += 1
+            show_status(epd, "起動中...",
+                        f"時刻取得中 (試行{attempt}回目)")
+            try:
+                c = ntplib.NTPClient()
+                resp = c.request(NTP_SERVER, version=3,
+                                 timeout=NTP_TIMEOUT)
+                subprocess.run(
+                    ["sudo", "date", "-s",
+                     time.strftime("%Y-%m-%d %H:%M:%S",
+                                   time.gmtime(resp.tx_time))],
+                    capture_output=True,
+                )
+                logging.info(f"NTP initial sync OK, offset: {resp.offset:.4f}s")
+                self.last_sync = time.monotonic()
+                self.synced = True
+                return
+            except Exception as e:
+                logging.warning(f"NTP attempt {attempt} failed: {e}")
+                time.sleep(NTP_INITIAL_RETRY)
 
     def maybe_sync(self):
         now = time.monotonic()
@@ -34,7 +90,8 @@ class NtpSync:
         self.last_sync = now
         try:
             c = ntplib.NTPClient()
-            resp = c.request(NTP_SERVER, version=3)
+            resp = c.request(NTP_SERVER, version=3,
+                             timeout=NTP_TIMEOUT)
             offset = abs(resp.offset)
             logging.info(f"NTP offset: {resp.offset:.4f}s from {NTP_SERVER}")
             if offset > 1.0:
@@ -52,6 +109,22 @@ class NtpSync:
             logging.info(f"NTP: next sync in {self.interval // 3600}h")
         except Exception as e:
             logging.warning(f"NTP sync failed: {e}")
+
+
+def finalize(image):
+    """Rotate 180 and optionally invert colors."""
+    image = image.rotate(180)
+    if INVERT:
+        image = ImageOps.invert(image)
+    return image
+
+
+def show_status(epd, line1, line2):
+    image = Image.new("1", (250, 122), 255)
+    draw = ImageDraw.Draw(image)
+    draw.text((20, 30), line1, font=font_msg, fill=0)
+    draw.text((20, 60), line2, font=font_msg, fill=0)
+    epd.display(epd.getbuffer(finalize(image)))
 
 
 def draw_clock():
@@ -73,9 +146,7 @@ def draw_clock():
     tx = (250 - tw) // 2
     draw.text((tx, 36), time_str, font=font_time, fill=0)
 
-    # Rotate 180 degrees for upside-down mounting
-    image = image.rotate(180)
-    return image
+    return finalize(image)
 
 
 def main():
@@ -85,6 +156,9 @@ def main():
     try:
         epd.init()
         epd.Clear(0xFF)
+        show_status(epd, "起動中...", "初期化完了")
+
+        ntp.initial_sync(epd)
 
         base = draw_clock()
         epd.displayPartBaseImage(epd.getbuffer(base))

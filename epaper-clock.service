@@ -1,7 +1,6 @@
 [Unit]
 Description=e-Paper Clock
-After=network-online.target
-Wants=network-online.target
+After=basic.target
 
 [Service]
 Type=simple
